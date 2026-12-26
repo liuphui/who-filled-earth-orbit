@@ -1,0 +1,7 @@
+# Raw GCAT downloads (satcat.tsv, currentcat.tsv, psatcat.tsv)
+data/raw/
+
+__pycache__/
+*.pyc
+.github/modernize/
+.vscode/
