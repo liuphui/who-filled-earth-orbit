@@ -115,6 +115,8 @@ def main():
             "a": cur.a.round().astype(int).tolist(),
             "inc": cur.inc.round(1).tolist(),
             "ang": cur.ang.round(2).tolist(),
+            # launch mass in kg (0 = unknown)
+            "kg": pd.to_numeric(cur.Mass, errors="coerce").fillna(0).round().astype(int).tolist(),
         },
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)

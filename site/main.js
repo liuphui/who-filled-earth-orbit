@@ -97,7 +97,7 @@ let vt = d3.zoomIdentity;   // zoom / pan transform
 function layout() {
   const b = wrap.getBoundingClientRect();
   const W = b.width, H = b.height;
-  const cy = H - 22;   // sit on the bottom edge, just above the heatmap
+  const cy = H - 22;   // sit on the bottom edge, just above the mass chart
   const LEFT = 50, RIGHT = 34;
   const rMax = Math.max(80, Math.min(H - 12 - 22, (W - LEFT - RIGHT) / 2));
   const cx = LEFT + rMax + (W - LEFT - RIGHT - 2 * rMax) / 2;
@@ -333,74 +333,77 @@ function renderLegendDim() {
   d3.selectAll("#legend .lg-row").classed("dim", d => focus !== null && d.k !== focus);
 }
 
-// height-over-time heatmap: x = month, y = height band (log), colour = satellites in orbit in that
-// band that month. Grids per owner group are built once from +1 / -1 steps at t0 / t1.
-const NM = LAST_M + 1, NB = 44;
-const LOG_SPAN = Math.log(ALT1 / ALT0);
-const bandOf = h => Math.max(0, Math.min(NB - 1, Math.floor(NB * Math.log(Math.max(ALT0, h) / ALT0) / LOG_SPAN)));
-const bandLo = b => ALT0 * Math.exp(LOG_SPAN * b / NB);
-const HEAT = GROUPS.map(() => new Int32Array(NM * NB));
-for (let i = 0; i < N; i++) {
-  const g = HEAT[A.g[i]], b = bandOf(alt[i]);
-  g[A.t0[i] * NB + b]++;
-  if (A.t1[i] >= 0 && A.t1[i] < NM) g[A.t1[i] * NB + b]--;
+// mass scatter: one dot per satellite, x = launch month, y = launch mass (log), colour = owner.
+// Satellites launched up to the chosen month are shown; a white line gives the median mass of
+// each launch year. Follows the owner highlight.
+const KG0 = 0.5, KG1 = 150000;
+const xJit = new Float32Array(N);
+{ const rng = d3.randomLcg(1957); for (let i = 0; i < N; i++) xJit[i] = rng(); }   // spread within the month
+function medianByYear(focus) {
+  const v = d3.range(LAST_Y - Y0 + 1).map(() => []);
+  for (let i = 0; i < N; i++) if (A.kg[i] > 0 && (focus === null || A.g[i] === focus)) v[Math.floor(A.t0[i] / 12)].push(A.kg[i]);
+  return v.map((a, k) => ({ y: Y0 + k, med: a.length >= 5 ? d3.median(a) : null, n: a.length }));
 }
-HEAT.forEach(g => { for (let m = 1; m < NM; m++) for (let b = 0; b < NB; b++) g[m * NB + b] += g[(m - 1) * NB + b]; });
-const HEAT_ALL = new Int32Array(NM * NB);
-HEAT.forEach(g => g.forEach((v, j) => { HEAT_ALL[j] += v; }));
-const heatGrid = f => (f === null ? HEAT_ALL : HEAT[f]);
-// sequential ramp: dark surface -> hue -> near white (neutral grey-blue for all owners, the owner's
-// own colour when one is highlighted), on a log scale since counts run from 1 to thousands
-const heatRamp = f => d3.piecewise(d3.interpolateLab, ["#1c2640", f === null ? "#56688f" : GROUPS[f].color, "#ffffff"]);
-const heatImg = new Map();
-function heatImage(f) {
-  if (heatImg.has(f)) return heatImg.get(f);
-  const grid = heatGrid(f), max = d3.max(grid) || 1, ramp = heatRamp(f);
-  const c = document.createElement("canvas");
-  c.width = NM; c.height = NB;
-  const cx = c.getContext("2d"), img = cx.createImageData(NM, NB);
-  for (let m = 0; m < NM; m++) for (let b = 0; b < NB; b++) {
-    const v = grid[m * NB + b];
-    if (v <= 0) continue;
-    const col = d3.rgb(ramp(0.08 + 0.92 * Math.log1p(v) / Math.log1p(max)));
-    const j = ((NB - 1 - b) * NM + m) * 4;
-    img.data[j] = col.r; img.data[j + 1] = col.g; img.data[j + 2] = col.b; img.data[j + 3] = 255;
-  }
-  cx.putImageData(img, 0, 0);
-  const out = { c, max, ramp };
-  heatImg.set(f, out);
-  return out;
-}
+const medCache = new Map();
+const medFor = f => { if (!medCache.has(f)) medCache.set(f, medianByYear(f)); return medCache.get(f); };
 
 const tl = d3.select("#timeline");
 const gTl = tl.append("g");
 const tlCanvas = document.getElementById("heat");
 const tlCtx = tlCanvas.getContext("2d");
+let tlQuad = null;
 function renderTimeline() {
   const b = document.getElementById("tlWrap").getBoundingClientRect();
-  const W = b.width, H = b.height, mg = { l: 66, r: 8, t: 22, b: 20 };
+  const W = b.width, H = b.height, mg = { l: 50, r: 8, t: 22, b: 20 };
   tl.attr("viewBox", `0 0 ${W} ${H}`);
   gTl.attr("transform", `translate(${mg.l},${mg.t})`);
   const iw = W - mg.l - mg.r, ih = H - mg.t - mg.b;
   const m = state.m, focus = state.hoverFocus ?? state.focus;
   const dot = k => `<span style="background:${GROUPS[k].color};display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 2px"></span>`;
-  d3.select("#heatTitle").html(`When did each height fill up? Satellites in orbit by height${
+  d3.select("#heatTitle").html(`How heavy are they? Launch mass of each satellite${
     focus !== null ? ` · ${dot(focus)}${GROUPS[focus].name} only` : ""}`);
 
-  const x = d3.scaleLinear([0, NM], [0, iw]);          // month m spans m .. m+1
-  const y = d3.scaleLog([ALT0, ALT1], [ih, 0]);
-  const hi = heatImage(focus);
+  const x = d3.scaleLinear([0, LAST_M + 1], [0, iw]);
+  const y = d3.scaleLog([KG0, KG1], [ih, 0]).clamp(true);
   const dpr = window.devicePixelRatio || 1;
   tlCanvas.width = W * dpr; tlCanvas.height = H * dpr;
   tlCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   tlCtx.clearRect(0, 0, W, H);
-  tlCtx.imageSmoothingEnabled = false;
-  tlCtx.drawImage(hi.c, mg.l, mg.t, iw, ih);
+  tlCtx.save();
+  tlCtx.translate(mg.l, mg.t);
+  const pts = [];
+  // others first (faded), then the highlighted owner on top; dots in launch order otherwise
+  for (const pass of focus === null ? [0] : [0, 1]) {
+    for (let g = 0; g < GROUPS.length; g++) {
+      const on = focus === null || g === focus;
+      if ((pass === 1) !== (focus !== null && on)) continue;
+      tlCtx.fillStyle = GROUPS[g].color;
+      tlCtx.globalAlpha = focus === null ? 0.55 : on ? 0.85 : 0.06;
+      tlCtx.beginPath();
+      for (let i = 0; i < N; i++) {
+        if (A.g[i] !== g || A.t0[i] > m || A.kg[i] <= 0) continue;
+        const px = x(A.t0[i] + xJit[i]), py = y(A.kg[i]);
+        tlCtx.moveTo(px + 1.6, py);
+        tlCtx.arc(px, py, 1.6, 0, 2 * Math.PI);
+        if (on) pts.push([px, py, i]);
+      }
+      tlCtx.fill();
+    }
+  }
+  tlCtx.restore();
+  tlQuad = d3.quadtree(pts, d => d[0], d => d[1]);
 
-  const ticks = [300, 1000, 2000, 5000, 10000, GEO];
+  // median mass per launch year, up to the chosen month
+  const med = medFor(focus).filter(d => d.med !== null && d.y * 12 - Y0 * 12 <= m);
+  const line = d3.line().x(d => x((d.y - Y0) * 12 + 6)).y(d => y(d.med)).defined(d => d.med !== null);
+  gTl.selectAll("path.med-halo").data([med]).join("path").attr("class", "med-halo")
+    .attr("d", line).attr("fill", "none").attr("stroke", "#0b0f17").attr("stroke-width", 5).attr("stroke-opacity", 0.8);
+  gTl.selectAll("path.med").data([med]).join("path").attr("class", "med")
+    .attr("d", line).attr("fill", "none").attr("stroke", "#ffffff").attr("stroke-width", 2);
+
   gTl.selectAll("g.ya").data([1]).join("g").attr("class", "axis ya")
-    .call(d3.axisLeft(y).tickValues(ticks).tickSize(4).tickSizeOuter(0)
-      .tickFormat(v => (v === GEO ? "GEO" : v >= 1000 ? fmt(v) + " km" : v + " km")));
+    .call(d3.axisLeft(y).tickValues([1, 10, 100, 1000, 10000, 100000]).tickSize(4).tickSizeOuter(0)
+      .tickFormat(v => (v >= 1000 ? fmt(v / 1000) + " t" : v + " kg")));
   gTl.selectAll("g.xa").data([1]).join("g").attr("class", "axis xa").attr("transform", `translate(0,${ih})`)
     .call(d3.axisBottom(x).tickSizeOuter(0)
       .tickValues([Y0, ...d3.range(Math.ceil((Y0 + 1) / 5) * 5, LAST_Y - 1, 5), LAST_Y].map(v => (v - Y0) * 12 + 6))
@@ -420,30 +423,29 @@ function renderTimeline() {
     .on("mouseup mouseleave", () => tl.on("mousemove.drag", null))
     .on("mousemove.tip", ev => {
       const [px, py] = d3.pointer(ev, gTl.node());
-      const mm = Math.floor(x.invert(px));
-      if (mm < 0 || mm >= NM || py < 0 || py > ih) return hideTip();
-      const bb = bandOf(y.invert(py));
-      const grid = heatGrid(focus);
-      let tot = 0;
-      for (let k = 0; k < NB; k++) tot += grid[mm * NB + k];
+      const hit = tlQuad && tlQuad.find(px, py, 8);
+      if (hit) {
+        const i = hit[2];
+        return showTip(`<div class="tt-h"><span class="tt-k" style="background:${GROUPS[A.g[i]].color}"></span>${A.name[i]}</div>
+          <div class="tt-r"><span>Owner</span><span>${S.states[A.st[i]]}</span></div>
+          <div class="tt-r"><span>Launched</span><span>${monthName(A.t0[i])}</span></div>
+          <div class="tt-r"><span>Launch mass</span><span>${A.kg[i] >= 1000 ? d3.format(",.1f")(A.kg[i] / 1000) + " t" : fmt(A.kg[i]) + " kg"}</span></div>`, ev);
+      }
+      const yy = Y0 + Math.floor(x.invert(px) / 12);
+      const d = medFor(focus).find(e => e.y === yy);
+      if (!d || !d.n || py < 0 || py > ih) return hideTip();
       const who = focus === null ? "" : ` (${GROUPS[focus].name})`;
-      showTip(`<div class="tt-h">${monthName(mm)}${who}</div>
-        <div class="tt-r"><span>Height</span><span>${kmFmt(bandLo(bb))} – ${kmFmt(bandLo(bb + 1))}</span></div>
-        <div class="tt-r"><span>Satellites at this height</span><span>${fmt(grid[mm * NB + bb])}</span></div>
-        <div class="tt-r"><span>All heights</span><span>${fmt(tot)}</span></div>`, ev);
+      showTip(`<div class="tt-h">Launched in ${yy}${who}</div>
+        <div class="tt-r"><span>Satellites</span><span>${fmt(d.n)}</span></div>
+        <div class="tt-r"><span>Median mass</span><span>${d.med === null ? "–" : fmt(Math.round(d.med)) + " kg"}</span></div>`, ev);
     })
     .on("mouseleave.tip", hideTip);
 
-  // colour key: log gradient from 1 to the busiest band
   const key = d3.select("#heatKey");
-  const ks = key.selectAll("svg").data([1]).join("svg").attr("width", 230).attr("height", 16);
-  const grad = ks.selectAll("defs").data([1]).join("defs").selectAll("linearGradient").data([1]).join("linearGradient").attr("id", "heatGrad");
-  grad.selectAll("stop").data(d3.range(0, 1.001, 0.1)).join("stop")
-    .attr("offset", d => d).attr("stop-color", d => hi.ramp(0.08 + 0.92 * d));
-  ks.selectAll("text.k0").data([1]).join("text").attr("class", "k0").attr("x", 0).attr("y", 12).attr("font-size", 12).attr("fill", "#8a94a6").text("1");
-  ks.selectAll("rect").data([1]).join("rect").attr("x", 12).attr("y", 3).attr("width", 120).attr("height", 10).attr("rx", 2).attr("fill", "url(#heatGrad)");
-  ks.selectAll("text.k1").data([1]).join("text").attr("class", "k1").attr("x", 138).attr("y", 12).attr("font-size", 12).attr("fill", "#8a94a6")
-    .text(`${fmt(hi.max)} satellites`);
+  key.selectAll("span.fk").data([
+    { html: `<i style="background:#9aa3b2;border-radius:50%"></i><span>one satellite</span>` },
+    { html: `<i style="background:#fff;height:2px;width:16px;border-radius:0"></i><span>median of each launch year</span>` },
+  ]).join("span").attr("class", "fk").html(d => d.html);
 }
 
 d3.select("#foot").html(
