@@ -18,27 +18,16 @@ const pct = d3.format(".0%");
 const kmFmt = v => fmt(Math.round(v)) + " km";
 const monthName = m => `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m % 12]} ${Y0 + Math.floor(m / 12)}`;
 
+// focus = owner group highlighted by a click in the legend; hoverFocus = highlighted while hovering
 const state = { m: LAST_M, scale: "log", scaleT: 0, focus: null, hoverFocus: null };
 
 // derived
 const alt = new Float32Array(N), angR = new Float32Array(N);
 for (let i = 0; i < N; i++) { alt[i] = (A.p[i] + A.a[i]) / 2; angR[i] = A.ang[i] * Math.PI / 180; }
-// shown at month m from entering orbit (t0) until it stops working (te) or comes down (t1);
-// -1 = still working / still up at the end of the data
-const shown = (i, m) => A.t0[i] <= m && (A.te[i] === -1 || A.te[i] > m) && (A.t1[i] === -1 || A.t1[i] > m);
+// shown at month m from entering orbit (t0) until it comes down (t1; -1 = still up)
+const shown = (i, m) => A.t0[i] <= m && (A.t1[i] === -1 || A.t1[i] > m);
 const catOf = i => A.g[i];
 const cats = () => GROUPS;
-
-// working satellites at the end of each year, per owner group (timeline)
-const NYR = LAST_Y - Y0 + 1;
-const yearCounts = d3.range(NYR).map(() => new Array(GROUPS.length).fill(0));
-for (let i = 0; i < N; i++) {
-  for (let y = Math.floor(A.t0[i] / 12); y < NYR; y++) {
-    const m = y * 12 + 11;
-    if (!shown(i, m)) { if (m >= A.t0[i]) break; else continue; }
-    yearCounts[y][A.g[i]]++;
-  }
-}
 
 // ---------- tooltip ----------
 const tip = d3.select("#tooltip");
@@ -64,11 +53,20 @@ function setMonth(m) {
 }
 let timer = null;
 const playBtn = d3.select("#playBtn").on("click", () => (timer ? stop() : play()));
+// play speeds: ms per tick and months per tick
+const SPEEDS = { "0.5": [80, 1], "1": [40, 1] };
+let speed = "1";
 function play() {
   if (state.m >= LAST_M) setMonth(FIRST_M);
   playBtn.text("❚❚ Pause");
-  timer = d3.interval(() => (state.m >= LAST_M ? stop() : setMonth(state.m + 1)), 40);
+  const [ms, step] = SPEEDS[speed];
+  timer = d3.interval(() => (state.m >= LAST_M ? stop() : setMonth(Math.min(LAST_M, state.m + step))), ms);
 }
+d3.selectAll("#speedSeg button").on("click", function () {
+  speed = this.dataset.v;
+  d3.selectAll("#speedSeg button").classed("on", function () { return this.dataset.v === speed; });
+  if (timer) { timer.stop(); timer = null; play(); }   // keep playing at the new speed
+});
 function stop() { if (timer) timer.stop(); timer = null; playBtn.text("▶ Play"); }
 
 d3.selectAll("#scaleSeg button").on("click", function () {
@@ -94,12 +92,15 @@ const ctx = canvas.getContext("2d");
 let geom = null, quad = null, visible = [];
 let vt = d3.zoomIdentity;   // zoom / pan transform
 
-// Half circle above the equator: angle = inclination 0..180 deg, so the view can fill the width.
+// Half circle above the equator, as large as the panel allows; a margin is kept on the left for
+// the vertical height labels and on the right for the angle labels.
 function layout() {
   const b = wrap.getBoundingClientRect();
   const W = b.width, H = b.height;
-  const cx = W / 2, cy = H - 22;   // sit on the bottom edge, just above the timeline
-  const rMax = Math.max(80, Math.min(W / 2 - 34, H - 36 - 22));
+  const cy = H - 22;   // sit on the bottom edge, just above the heatmap
+  const LEFT = 50, RIGHT = 34;
+  const rMax = Math.max(80, Math.min(H - 12 - 22, (W - LEFT - RIGHT) / 2));
+  const cx = LEFT + rMax + (W - LEFT - RIGHT - 2 * rMax) / 2;
   geom = { W, H, cx, cy, rMax };
   const dpr = window.devicePixelRatio || 1;
   canvas.width = W * dpr; canvas.height = H * dpr;
@@ -172,10 +173,12 @@ function renderGrid() {
     .attr("x2", d => xy(rMax + 6, d.a)[0]).attr("y2", d => xy(rMax + 6, d.a)[1])
     .attr("stroke", "#1b2331").attr("stroke-width", 1);
   gGrid.selectAll("text.gt").data(guides).join("text").attr("class", "gt")
-    .attr("x", d => xy(rMax + (d.inc === 180 ? 6 : 16), d.a)[0]).attr("y", d => xy(rMax + 16, d.a)[1] - (d.inc % 180 ? 0 : 10))
-    .attr("text-anchor", d => (d.inc === 0 ? "end" : d.inc === 180 ? "end" : d.inc < 80 ? "start" : d.inc > 100 ? "end" : "middle"))
-    .attr("dy", d => (d.inc === 90 ? -2 : "0.35em")).attr("font-size", 12.5)
-    .text(d => (d.inc === 90 ? "90° polar" : d.inc === 0 ? "0° equatorial" : d.inc + "°"));
+    // 90 deg sits just inside the top of the circle, beside its guide, so no space is kept above it
+    .attr("x", d => (d.inc === 90 ? xy(rMax, d.a)[0] + 6 : xy(rMax + (d.inc % 180 ? 16 : 6), d.a)[0]))
+    .attr("y", d => (d.inc === 90 ? xy(rMax, d.a)[1] + 14 : xy(rMax + 16, d.a)[1] - (d.inc % 180 ? 0 : 10)))
+    .attr("text-anchor", d => (d.inc === 0 ? "start" : d.inc === 180 ? "end" : d.inc === 90 ? "start" : d.inc < 80 ? "start" : "end"))
+    .attr("dy", "0.35em").attr("font-size", 12.5)
+    .text(d => (d.inc === 90 ? "90° polar" : d.inc + "°"));
   gGrid.selectAll("text.side").data([
     { t: "prograde orbits (eastward) →", x: xy(rMax, 0)[0], anchor: "end" },
     { t: "← retrograde (westward)", x: xy(rMax, Math.PI)[0], anchor: "start" },
@@ -277,31 +280,31 @@ front.on("mousemove", ev => {
   showTip(`<div class="tt-h"><span class="tt-k" style="background:${g.color}"></span>${A.name[i]}</div>
     <div class="tt-r"><span>Owner</span><span>${S.states[A.st[i]]}${A.g[i] === 0 ? " (SpaceX)" : ""}</span></div>
     <div class="tt-r"><span>Entered orbit</span><span>${monthName(A.t0[i])}</span></div>
-    <div class="tt-r"><span>Stopped working</span><span>${A.te[i] === -1 ? "still working" : monthName(A.te[i])}</span></div>
     ${live ? "" : `<div class="tt-r"><span>Came down</span><span>${monthName(A.t1[i])}</span></div>`}
     <div class="tt-r"><span>Height</span><span>${A.p[i] === A.a[i] ? kmFmt(A.p[i]) : kmFmt(A.p[i]) + " – " + kmFmt(A.a[i])}</span></div>
     <div class="tt-r"><span>Inclination</span><span>${A.inc[i]}°</span></div>
     ${A.a[i] - A.p[i] > 300 ? `<div class="tt-n">Elliptical orbit: the line runs from its lowest to its highest point${A.a[i] > ALT1 ? " (cut off at 45,000 km)" : ""}.</div>` : ""}
-    <div class="tt-n">${live ? "Most recent orbit (Dec 2026)." : "Orbit from its early operations."}</div>`, ev);
+    <div class="tt-n">Orbit as listed in the catalogue (usually from early operations).</div>`, ev);
 }).on("mouseleave", () => { gHover.selectAll("*").remove(); hideTip(); });
 
 // =====================================================================
 // side panel
 // =====================================================================
 function renderSide() {
-  const m = state.m, when = monthName(m);
+  const m = state.m;
   const C = cats();
   const cnt = C.map(() => 0);
   let shownN = 0;
   for (let i = 0; i < N; i++) if (shown(i, m)) { cnt[catOf(i)]++; shownN++; }
 
-  d3.select("#legendTitle").text(`Owner, end of ${when}: ${fmt(shownN)}`);
+  d3.select("#legendTitle").text(`Satellites by owner: ${fmt(shownN)} total`);
+  d3.select("#legendHint").text(state.focus === null ? "click to highlight" : "click again to clear");
   const max = d3.max(cnt) || 1;
   // rows ranked by share (largest first); colour stays with the group, rows slide to their new place
   const rows = C.map((c, k) => ({ ...c, k, n: cnt[k] }));
   const rank = rows.slice().sort((p, q) => q.n - p.n || p.k - q.k);
   rank.forEach((r, j) => { r.rank = j; });
-  const ROW_H = 21;
+  const ROW_H = 24;
   d3.select("#legend").style("height", rows.length * ROW_H + "px");
   const focus = state.hoverFocus ?? state.focus;
   d3.select("#legend").selectAll("div.lg-row").data(rows, d => d.k).join(enter => {
@@ -309,73 +312,143 @@ function renderSide() {
     r.append("span").attr("class", "sw");
     r.append("span").attr("class", "nm");
     r.append("span").append("div").attr("class", "bar");
-    r.append("span").attr("class", "val");
+    r.append("span").attr("class", "n");
+    r.append("span").attr("class", "pc");
     return r;
   })
     .style("top", d => d.rank * ROW_H + "px")
     .classed("dim", d => focus !== null && d.k !== focus)
+    .attr("title", d => (state.focus === d.k ? "Click to clear the highlight" : "Click to highlight " + d.name))
     .on("click", (e, d) => { state.focus = state.focus === d.k ? null : d.k; render(); })
     .on("mouseenter", (e, d) => { state.hoverFocus = d.k; renderEarth(); renderTimeline(); renderLegendDim(); })
     .on("mouseleave", () => { state.hoverFocus = null; renderEarth(); renderTimeline(); renderLegendDim(); })
     .call(r => r.select(".sw").style("background", d => d.color))
     .call(r => r.select(".nm").text(d => d.name))
     .call(r => r.select(".bar").style("width", d => (100 * d.n / max) + "%").style("background", d => d.color))
-    .call(r => r.select(".val").html(d => `<b>${fmt(d.n)}</b> · ${shownN ? pct(d.n / shownN) : "–"}`));
+    .call(r => r.select(".n").text(d => fmt(d.n)))
+    .call(r => r.select(".pc").text(d => (shownN ? pct(d.n / shownN) : "–")));
 }
 function renderLegendDim() {
   const focus = state.hoverFocus ?? state.focus;
   d3.selectAll("#legend .lg-row").classed("dim", d => focus !== null && d.k !== focus);
 }
 
-// timeline: stacked area of satellites in orbit by owner
+// height-over-time heatmap: x = month, y = height band (log), colour = satellites in orbit in that
+// band that month. Grids per owner group are built once from +1 / -1 steps at t0 / t1.
+const NM = LAST_M + 1, NB = 44;
+const LOG_SPAN = Math.log(ALT1 / ALT0);
+const bandOf = h => Math.max(0, Math.min(NB - 1, Math.floor(NB * Math.log(Math.max(ALT0, h) / ALT0) / LOG_SPAN)));
+const bandLo = b => ALT0 * Math.exp(LOG_SPAN * b / NB);
+const HEAT = GROUPS.map(() => new Int32Array(NM * NB));
+for (let i = 0; i < N; i++) {
+  const g = HEAT[A.g[i]], b = bandOf(alt[i]);
+  g[A.t0[i] * NB + b]++;
+  if (A.t1[i] >= 0 && A.t1[i] < NM) g[A.t1[i] * NB + b]--;
+}
+HEAT.forEach(g => { for (let m = 1; m < NM; m++) for (let b = 0; b < NB; b++) g[m * NB + b] += g[(m - 1) * NB + b]; });
+const HEAT_ALL = new Int32Array(NM * NB);
+HEAT.forEach(g => g.forEach((v, j) => { HEAT_ALL[j] += v; }));
+const heatGrid = f => (f === null ? HEAT_ALL : HEAT[f]);
+// sequential ramp: dark surface -> hue -> near white (neutral grey-blue for all owners, the owner's
+// own colour when one is highlighted), on a log scale since counts run from 1 to thousands
+const heatRamp = f => d3.piecewise(d3.interpolateLab, ["#1c2640", f === null ? "#56688f" : GROUPS[f].color, "#ffffff"]);
+const heatImg = new Map();
+function heatImage(f) {
+  if (heatImg.has(f)) return heatImg.get(f);
+  const grid = heatGrid(f), max = d3.max(grid) || 1, ramp = heatRamp(f);
+  const c = document.createElement("canvas");
+  c.width = NM; c.height = NB;
+  const cx = c.getContext("2d"), img = cx.createImageData(NM, NB);
+  for (let m = 0; m < NM; m++) for (let b = 0; b < NB; b++) {
+    const v = grid[m * NB + b];
+    if (v <= 0) continue;
+    const col = d3.rgb(ramp(0.08 + 0.92 * Math.log1p(v) / Math.log1p(max)));
+    const j = ((NB - 1 - b) * NM + m) * 4;
+    img.data[j] = col.r; img.data[j + 1] = col.g; img.data[j + 2] = col.b; img.data[j + 3] = 255;
+  }
+  cx.putImageData(img, 0, 0);
+  const out = { c, max, ramp };
+  heatImg.set(f, out);
+  return out;
+}
+
 const tl = d3.select("#timeline");
 const gTl = tl.append("g");
+const tlCanvas = document.getElementById("heat");
+const tlCtx = tlCanvas.getContext("2d");
 function renderTimeline() {
   const b = document.getElementById("tlWrap").getBoundingClientRect();
-  const W = b.width, H = b.height, m = { l: 40, r: 8, t: 8, b: 20 };
+  const W = b.width, H = b.height, mg = { l: 66, r: 8, t: 22, b: 20 };
   tl.attr("viewBox", `0 0 ${W} ${H}`);
-  gTl.attr("transform", `translate(${m.l},${m.t})`);
-  const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const x = d3.scaleLinear([Y0, LAST_Y + 1], [0, iw]);   // a year's count is plotted at its end
-  const keys = d3.range(GROUPS.length);
-  const yc = yearCounts;
-  const series = d3.stack().keys(keys).value((d, k) => d[k])(yc);
-  const y = d3.scaleLinear([0, d3.max(yc, r => d3.sum(r)) || 1], [ih, 0]).nice();
-  const focus = state.hoverFocus ?? state.focus;
-  gTl.selectAll("path.ar").data(series).join("path").attr("class", "ar")
-    .attr("fill", s => GROUPS[s.key].color)
-    .attr("opacity", s => (focus === null || s.key === focus ? 0.9 : 0.15))
-    .attr("d", d3.area().x((d, k) => x(Y0 + k + 1)).y0(d => y(d[0])).y1(d => y(d[1])));
-  gTl.selectAll("g.xa").data([1]).join("g").attr("class", "axis xa").attr("transform", `translate(0,${ih})`)
-    .call(d3.axisBottom(x).ticks(7, "d").tickSizeOuter(0));
+  gTl.attr("transform", `translate(${mg.l},${mg.t})`);
+  const iw = W - mg.l - mg.r, ih = H - mg.t - mg.b;
+  const m = state.m, focus = state.hoverFocus ?? state.focus;
+  const dot = k => `<span style="background:${GROUPS[k].color};display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 2px"></span>`;
+  d3.select("#heatTitle").html(`When did each height fill up? Satellites in orbit by height${
+    focus !== null ? ` · ${dot(focus)}${GROUPS[focus].name} only` : ""}`);
+
+  const x = d3.scaleLinear([0, NM], [0, iw]);          // month m spans m .. m+1
+  const y = d3.scaleLog([ALT0, ALT1], [ih, 0]);
+  const hi = heatImage(focus);
+  const dpr = window.devicePixelRatio || 1;
+  tlCanvas.width = W * dpr; tlCanvas.height = H * dpr;
+  tlCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  tlCtx.clearRect(0, 0, W, H);
+  tlCtx.imageSmoothingEnabled = false;
+  tlCtx.drawImage(hi.c, mg.l, mg.t, iw, ih);
+
+  const ticks = [300, 1000, 2000, 5000, 10000, GEO];
   gTl.selectAll("g.ya").data([1]).join("g").attr("class", "axis ya")
-    .call(d3.axisLeft(y).ticks(4).tickFormat(d3.format("~s")).tickSizeOuter(0));
-  const yr = Y0 + (state.m + 1) / 12;
-  gTl.selectAll("line.now").data([yr]).join("line").attr("class", "now")
-    .attr("x1", x).attr("x2", x).attr("y1", 0).attr("y2", ih).attr("stroke", "#eef1f5").attr("stroke-width", 1.2);
-  gTl.selectAll("text.now").data([yr]).join("text").attr("class", "now strong halo")
-    .attr("x", d => x(d) + (x(d) > iw - 60 ? -4 : 4)).attr("y", 10)
-    .attr("text-anchor", d => (x(d) > iw - 60 ? "end" : "start")).text(monthName(state.m));
+    .call(d3.axisLeft(y).tickValues(ticks).tickSize(4).tickSizeOuter(0)
+      .tickFormat(v => (v === GEO ? "GEO" : v >= 1000 ? fmt(v) + " km" : v + " km")));
+  gTl.selectAll("g.xa").data([1]).join("g").attr("class", "axis xa").attr("transform", `translate(0,${ih})`)
+    .call(d3.axisBottom(x).tickSizeOuter(0)
+      .tickValues([Y0, ...d3.range(Math.ceil((Y0 + 1) / 5) * 5, LAST_Y - 1, 5), LAST_Y].map(v => (v - Y0) * 12 + 6))
+      .tickFormat(v => Y0 + Math.floor(v / 12)));
+  const xm = x(m + 1);
+  gTl.selectAll("line.now").data([xm]).join("line").attr("class", "now")
+    .attr("x1", d => d).attr("x2", d => d).attr("y1", -mg.t + 4).attr("y2", ih).attr("stroke", "#eef1f5").attr("stroke-width", 1.2).attr("stroke-dasharray", "3 2");
+  gTl.selectAll("text.now").data([xm]).join("text").attr("class", "now strong halo")
+    .attr("x", d => d + (d > iw - 60 ? -4 : 4)).attr("y", -8)
+    .attr("text-anchor", d => (d > iw - 60 ? "end" : "start")).text(monthName(m));
+
   const pick = ev => {
     const [px] = d3.pointer(ev, gTl.node());
-    stop(); setMonth(Math.round((x.invert(px) - Y0) * 12) - 1);
+    stop(); setMonth(Math.floor(x.invert(px)));
   };
   tl.on("mousedown", ev => { pick(ev); tl.on("mousemove.drag", pick); })
     .on("mouseup mouseleave", () => tl.on("mousemove.drag", null))
     .on("mousemove.tip", ev => {
-      const [px] = d3.pointer(ev, gTl.node());
-      const yy = Math.floor(x.invert(px));
-      if (yy < Y0 || yy > LAST_Y) return hideTip();
-      const r = yc[yy - Y0];
-      showTip(`<div class="tt-h">In orbit, end of ${yy}: ${fmt(d3.sum(r))}</div>` +
-        [...keys].reverse().map(k => `<div class="tt-r"><span><span class="tt-k" style="background:${GROUPS[k].color}"></span>${GROUPS[k].name}</span><span>${fmt(r[k])}</span></div>`).join(""), ev);
+      const [px, py] = d3.pointer(ev, gTl.node());
+      const mm = Math.floor(x.invert(px));
+      if (mm < 0 || mm >= NM || py < 0 || py > ih) return hideTip();
+      const bb = bandOf(y.invert(py));
+      const grid = heatGrid(focus);
+      let tot = 0;
+      for (let k = 0; k < NB; k++) tot += grid[mm * NB + k];
+      const who = focus === null ? "" : ` (${GROUPS[focus].name})`;
+      showTip(`<div class="tt-h">${monthName(mm)}${who}</div>
+        <div class="tt-r"><span>Height</span><span>${kmFmt(bandLo(bb))} – ${kmFmt(bandLo(bb + 1))}</span></div>
+        <div class="tt-r"><span>Satellites at this height</span><span>${fmt(grid[mm * NB + bb])}</span></div>
+        <div class="tt-r"><span>All heights</span><span>${fmt(tot)}</span></div>`, ev);
     })
     .on("mouseleave.tip", hideTip);
+
+  // colour key: log gradient from 1 to the busiest band
+  const key = d3.select("#heatKey");
+  const ks = key.selectAll("svg").data([1]).join("svg").attr("width", 230).attr("height", 16);
+  const grad = ks.selectAll("defs").data([1]).join("defs").selectAll("linearGradient").data([1]).join("linearGradient").attr("id", "heatGrad");
+  grad.selectAll("stop").data(d3.range(0, 1.001, 0.1)).join("stop")
+    .attr("offset", d => d).attr("stop-color", d => hi.ramp(0.08 + 0.92 * d));
+  ks.selectAll("text.k0").data([1]).join("text").attr("class", "k0").attr("x", 0).attr("y", 12).attr("font-size", 12).attr("fill", "#8a94a6").text("1");
+  ks.selectAll("rect").data([1]).join("rect").attr("x", 12).attr("y", 3).attr("width", 120).attr("height", 10).attr("rx", 2).attr("fill", "url(#heatGrad)");
+  ks.selectAll("text.k1").data([1]).join("text").attr("class", "k1").attr("x", 138).attr("y", 12).attr("font-size", 12).attr("fill", "#8a94a6")
+    .text(`${fmt(hi.max)} satellites`);
 }
 
 d3.select("#foot").html(
-  `Source: ${S.meta.source}, updated ${S.meta.updated}. Satellites still up use their latest orbit; ones that came down use their orbit from early operations. ` +
-  `A satellite leaves the view when it stops working or comes down. Lines are cut off at 45,000 km; ${fmt(N)} satellites in total, a few above 50,000 km not shown.`);
+  `Source: ${S.meta.source}, updated ${S.meta.updated}. Each satellite is drawn at its catalogue orbit (usually from early operations). ` +
+  `Working and dead satellites are both shown; a satellite leaves the view when it comes down. Lines are cut off at 45,000 km; ${fmt(N)} satellites in total, a few above 50,000 km not shown.`);
 
 function render() {
   d3.select("#yearLabel").text(monthName(state.m));
