@@ -8,12 +8,12 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 RAW = os.path.join(ROOT, "data", "raw")
 OUT = os.path.join(ROOT, "site", "data", "sats.js")
 
-GROUPS = ["SpaceX", "USA (other)", "China", "USSR / Russia", "Europe", "Rest of world"]
+GROUPS = ["SpaceX (USA)", "USA (other)", "China", "USSR / Russia", "Europe", "Rest of world"]
 # European states, plus European / Europe-based international organisations (ESA, EU,
 # EUMETSAT, Eutelsat, ESRO, Inmarsat). Intelsat, Arabsat, NATO etc. stay in "Rest of world".
 EUROPE = {"UK", "F", "D", "I", "E", "NL", "B", "L", "S", "N", "DK", "FI", "CH", "AT", "P", "GR",
           "IE", "PL", "CZ", "CSFR", "CSSR", "SK", "HU", "SI", "HR", "RO", "BG", "LT", "LV", "EE",
-          "MC", "UA", "BY", "MD", "ME", "I-ESA", "I-ESRO", "I-EU", "I-EUM", "I-EUT", "I-INM"}
+          "MC", "UA", "BY", "MD", "ME", "ESIB", "I-ESA", "I-ESRO", "I-EU", "I-EUM", "I-EUT", "I-INM"}
 MON = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])}
 MAX_ALT = 50000
@@ -28,6 +28,19 @@ STATE_NAMES = {
     "NL": "Netherlands", "FI": "Finland", "N": "Norway", "S": "Sweden", "DK": "Denmark",
     "CH": "Switzerland", "PL": "Poland", "KZ": "Kazakhstan", "UA": "Ukraine", "EG": "Egypt",
     "T": "Thailand", "MY": "Malaysia", "PK": "Pakistan", "ZA": "South Africa", "KP": "North Korea",
+    "UY": "Uruguay", "GR": "Greece", "B": "Belgium", "CZ": "Czechia", "MN": "Mongolia", "HU": "Hungary",
+    "LT": "Lithuania", "P": "Portugal", "PH": "Philippines", "BG": "Bulgaria", "CL": "Chile", "DZ": "Algeria",
+    "VN": "Vietnam", "RW": "Rwanda", "NG": "Nigeria", "BY": "Belarus", "AT": "Austria", "ESRO": "ESRO",
+    "MA": "Morocco", "PE": "Peru", "SK": "Slovakia", "HKUK": "Hong Kong (British)", "RO": "Romania",
+    "EC": "Ecuador", "CO": "Colombia", "BM": "Bermuda", "VE": "Venezuela", "AZ": "Azerbaijan", "EE": "Estonia",
+    "QA": "Qatar", "MC": "Monaco", "NP": "Nepal", "KW": "Kuwait", "CSSR": "Czechoslovakia",
+    "CSFR": "Czechoslovakia (CSFR)", "I-RASC": "RASCOM (African satellite organisation)", "MU": "Mauritius",
+    "PR": "Puerto Rico", "IE": "Ireland", "BD": "Bangladesh", "AO": "Angola", "KE": "Kenya", "BT": "Bhutan",
+    "ET": "Ethiopia", "SI": "Slovenia", "TN": "Tunisia", "AM": "Armenia", "ZW": "Zimbabwe", "DJ": "Djibouti",
+    "BO": "Bolivia", "PG": "Papua New Guinea", "LA": "Laos", "LV": "Latvia", "GH": "Ghana", "CR": "Costa Rica",
+    "JO": "Jordan", "LK": "Sri Lanka", "SD": "Sudan", "GT": "Guatemala", "PY": "Paraguay", "MYM": "Myanmar",
+    "MD": "Moldova", "UG": "Uganda", "SN": "Senegal", "OM": "Oman", "HR": "Croatia", "BW": "Botswana",
+    "BH": "Bahrain", "SB": "Solomon Islands", "ESIB": "Spain (Balearic Islands)", "ME": "Montenegro",
 }
 
 
@@ -105,6 +118,8 @@ def main():
         },
         "groups": GROUPS,
         "states": [STATE_NAMES.get(s, s) for s in states],
+        # international organisations (codes I-...), listed separately in the country list
+        "intl": [int(s.startswith("I-")) for s in states],
         "s": {
             "name": cur.Name.tolist(),
             "t0": cur.t0.tolist(),
@@ -115,8 +130,6 @@ def main():
             "a": cur.a.round().astype(int).tolist(),
             "inc": cur.inc.round(1).tolist(),
             "ang": cur.ang.round(2).tolist(),
-            # launch mass in kg (0 = unknown)
-            "kg": pd.to_numeric(cur.Mass, errors="coerce").fillna(0).round().astype(int).tolist(),
         },
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)

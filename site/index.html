@@ -9,24 +9,35 @@
 <body>
 <div class="viz-root">
 
-  <div class="main-row">
-    <div class="left-col">
-      <div class="earth-wrap" id="earthWrap">
-        <div class="corner">
-          <header class="top">
-            <h1>Who filled Earth's orbit?</h1>
-            <p class="subtitle">Every satellite in orbit, working or dead, month by month, 1957–2026.</p>
-            <p class="subtitle"><b>Distance from Earth</b> = height<br><b>Angle</b> = tilt of the orbit (inclination)</p>
-          </header>
-          <div class="zoom-hint">scroll to zoom · drag to pan · double-click to reset <button id="zoomReset" type="button" style="visibility:hidden">Reset zoom</button></div>
-        </div>
-        <svg id="back"></svg>
-        <canvas id="dots"></canvas>
-        <svg id="front"></svg>
+  <div class="earth-wrap" id="earthWrap">
+    <svg id="back"></svg>
+    <canvas id="dots"></canvas>
+    <svg id="front"></svg>
+
+    <!-- top-left: title, then who owns the satellites -->
+    <div class="corner corner-l" id="cornerL">
+      <header class="top">
+        <h1>Who filled Earth's orbit?</h1>
+        <p class="subtitle">Every satellite in orbit, working or dead, month by month, 1957–2026.</p>
+      </header>
+      <div class="block lg-block">
+        <div class="block-head"><h2 id="legendTitle">Country</h2></div>
+        <div class="lg-status"><span class="hint" id="legendHint"></span><div class="showing" id="showing"></div></div>
+        <div id="legend"></div>
+        <select id="ownerSel" aria-label="Or pick one country"></select>
       </div>
+      <div class="zoom-hint"><span>scroll to zoom · drag to pan<br>double-click to reset</span> <button id="zoomReset" type="button" style="visibility:hidden">Reset zoom</button></div>
     </div>
 
-    <div class="right-col">
+    <!-- top centre: satellites launched each year, still in orbit or come down -->
+    <div class="tl-block" id="midBand">
+      <div class="block-head"><h2 id="heatTitle">Satellites launched each year</h2><span class="hint">click or drag to pick a month</span><button id="tlExpand" type="button" title="Show the chart larger (Esc to close)">⤢ Expand</button></div>
+      <div class="tl-key" id="tlKey"></div>
+      <div class="tl-wrap" id="tlWrap"><svg id="timeline"></svg></div>
+    </div>
+
+    <!-- top-right: time controls, then how to read the half circle -->
+    <div class="corner corner-r" id="cornerR">
       <div class="controls">
         <button id="playBtn" type="button" title="Animate month by month">▶ Play</button>
         <div class="seg" id="speedSeg" role="group" aria-label="Play speed">
@@ -35,43 +46,33 @@
         </div>
         <span class="when"><span class="when-pre">everything in orbit at the end of</span><span class="year-big" id="yearLabel">2026</span></span>
         <input type="range" id="yearSlider" step="1" aria-label="Month">
+      </div>
+      <div class="block">
         <div class="seg" id="scaleSeg" role="group" aria-label="Height scale">
           <span class="seg-label">Height</span>
           <button type="button" data-v="log" class="on" title="Heights stretched on a log scale so low orbits are readable. Earth not to scale.">stretched</button>
           <button type="button" data-v="true" title="Heights and Earth drawn to the same scale">true scale</button>
         </div>
+        <p class="subtitle"><b>Distance from Earth</b> = height<br><b>Angle</b> = tilt of the orbit (inclination)</p>
+        <svg id="shapeKey" viewBox="0 0 276 104" width="276" height="104" aria-label="Shape key: a dot is a near-circular orbit at one height; a line is an elliptical orbit drawn from its lowest to its highest point">
+          <circle cx="42" cy="24" r="4" fill="#cfd6e0" stroke="#0b0f17" stroke-width="1"/>
+          <text x="108" y="20" class="strong">Dot = near-circular orbit</text>
+          <text x="108" y="35">stays at about one height</text>
+          <line x1="12" y1="72" x2="72" y2="72" stroke="#cfd6e0" stroke-width="2" opacity="0.8"/>
+          <line x1="12" y1="65" x2="12" y2="79" stroke="#cfd6e0"/>
+          <line x1="72" y1="65" x2="72" y2="79" stroke="#cfd6e0"/>
+          <text x="4" y="96">low</text>
+          <text x="80" y="96" text-anchor="end">high</text>
+          <text x="108" y="68" class="strong">Line = elliptical orbit</text>
+          <text x="108" y="83">from its lowest to highest</text>
+          <text x="108" y="98">point on each lap</text>
+        </svg>
       </div>
-      <aside class="side">
-        <div class="block">
-          <div class="block-head"><h2 id="legendTitle">Owner</h2><span class="hint" id="legendHint">click to highlight</span></div>
-          <div id="legend"></div>
-        </div>
-        <div class="block">
-          <div class="block-head"><h2>Dot or line?</h2></div>
-          <svg id="shapeKey" viewBox="0 0 276 104" width="100%" aria-label="Shape key: a dot is a near-circular orbit at one height; a line is an elliptical orbit drawn from its lowest to its highest point">
-            <circle cx="42" cy="24" r="3.5" fill="#cfd6e0"/>
-            <text x="108" y="20" class="strong">Dot = near-circular orbit</text>
-            <text x="108" y="35">stays at about one height</text>
-            <line x1="12" y1="72" x2="72" y2="72" stroke="#cfd6e0" stroke-width="2" opacity="0.8"/>
-            <line x1="12" y1="65" x2="12" y2="79" stroke="#cfd6e0"/>
-            <line x1="72" y1="65" x2="72" y2="79" stroke="#cfd6e0"/>
-            <text x="4" y="96">low</text>
-            <text x="80" y="96" text-anchor="end">high</text>
-            <text x="108" y="68" class="strong">Line = elliptical orbit</text>
-            <text x="108" y="83">from its lowest to highest</text>
-            <text x="108" y="98">point on each lap</text>
-          </svg>
-        </div>
-      </aside>
+      <p class="credit">Data: GCAT, J. McDowell (planet4589.org)</p>
     </div>
   </div>
 
-  <div class="tl-block">
-    <div class="block-head"><h2 id="heatTitle">How heavy are they? Launch mass of each satellite</h2><span id="heatKey" class="heat-key"></span><span class="hint">click or drag to pick a month</span></div>
-    <div class="tl-wrap" id="tlWrap"><canvas id="heat"></canvas><svg id="timeline"></svg></div>
-  </div>
-  <footer class="foot" id="foot"></footer>
-
+  <div class="tl-backdrop" id="tlBackdrop"></div>
   <div class="tooltip" id="tooltip" role="tooltip"></div>
 </div>
 
